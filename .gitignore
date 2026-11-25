@@ -1,0 +1,8 @@
+.pio/
+.vscode/
+compile_commands.json
+.clangd
+.clangd/
+*.bin
+*.elf
+*.map
