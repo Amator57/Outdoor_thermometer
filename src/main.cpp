@@ -10,19 +10,33 @@
 #include <Adafruit_BME280.h>
 #include <Adafruit_BMP280.h>
 #include <ArduinoJson.h>
+#include <math.h>
+
+// =========================================================================
+// ТЕСТОВИЙ РЕЖИМ (СИМУЛЯТОР ДАТЧИКА BME280)
+// =========================================================================
+// Встановіть 'true', якщо датчик BME280 ще не підключений.
+// Програма генеруватиме динамічні реалістичні показники температури,
+// вологості та тиску, що дозволить повністю перевірити:
+//   1. Роботу Wi-Fi (підключення до роутера або запуск Точки доступу AP).
+//   2. Веб-інтерфейс та збереження параметрів у незалежну пам'ять (Preferences).
+//   3. REST API /api/data (JSON формат для віддалених запитів).
+//   4. Push-відправку на "Світовий годинник".
+//   5. Роботу 0.42" OLED екрана (якщо дисплей підключено).
+//
+// Коли датчик BME280 буде встановлено — просто змініть true на false!
+#define DEMO_SIMULATION_MODE true
 
 // ==========================================
 // КОНФІГУРАЦІЯ ПІНІВ I2C
 // ==========================================
-// Для популярних плат ESP32-C3 з вбудованим 0.42" OLED:
-// Зазвичай: SDA = GPIO 5, SCL = GPIO 6 (або 4 / 5 на деяких ревізіях)
+// Для плат ESP32-C3 з вбудованим 0.42" OLED або зовнішніми датчиками:
 #define I2C_SDA 5
 #define I2C_SCL 6
 
 // ==========================================
 // ДИСПЛЕЙ 0.42" OLED (SSD1306 72x40)
 // ==========================================
-// Використовуємо апаратний або програмний I2C через U8g2
 U8G2_SSD1306_72X40_ER_F_HW_I2C u8g2(U8G2_R0, /* reset=*/ U8X8_PIN_NONE, /* clock=*/ I2C_SCL, /* data=*/ I2C_SDA);
 
 // ==========================================
@@ -60,9 +74,10 @@ int pushIntervalSec = 30;  // Інтервал надсилання на Сві�
 
 bool isAPMode = false;
 unsigned long lastSensorReadTime = 0;
+unsigned long lastSerialLogTime = 0;
 unsigned long lastPushTime = 0;
 unsigned long oledFlipTime = 0;
-bool oledPage = false; // Для чергування показу вологості та тиску на крихітному 72x40 екрані
+bool oledPage = false; // Для чергування показу вологості та тиску на екрані 72x40
 
 // Допоміжна функція для безпечного екранування значень в HTML-атрибутах
 String htmlEscape(const String &src) {
@@ -75,7 +90,7 @@ String htmlEscape(const String &src) {
 }
 
 // ==========================================
-// ФУНКЦІЇ АВТОВИЗНАЧЕННЯ СЕНСОРА
+// ФУНКЦІЇ ДАТЧИКА / СИМУЛЯЦІЇ
 // ==========================================
 uint8_t readChipId(uint8_t addr) {
     Wire.beginTransmission(addr);
@@ -90,6 +105,16 @@ uint8_t readChipId(uint8_t addr) {
 }
 
 void detectAndInitSensor() {
+#if DEMO_SIMULATION_MODE
+    detectedSensor = SENSOR_BME280;
+    sensorReadSuccess = true;
+    Serial.println("\n*******************************************************");
+    Serial.println("* [УВАГА] АКТИВОВАНО ТЕСТОВИЙ РЕЖИМ (СИМУЛЯЦІЯ BME280) *");
+    Serial.println("* Значення температури, вологості та тиску генеруються  *");
+    Serial.println("* програмно для перевірки мережі, налаштувань та OLED. *");
+    Serial.println("*******************************************************\n");
+    return;
+#else
     uint8_t addresses[] = {0x76, 0x77};
     for (uint8_t addr : addresses) {
         uint8_t id = readChipId(addr);
@@ -113,9 +138,29 @@ void detectAndInitSensor() {
     }
     detectedSensor = SENSOR_NONE;
     Serial.println("УВАГА: Датчик BME280/BMP280 не виявлено на шині I2C.");
+#endif
 }
 
 void updateSensorData() {
+#if DEMO_SIMULATION_MODE
+    // Симуляція плавної динаміки реальних вимірювань за допомогою тригонометричних функцій і шуму
+    static float simStep = 0.0f;
+    simStep += 0.05f;
+    if (simStep > 6.283185f) simStep -= 6.283185f;
+
+    // Температура: коливається біля ~23.5 °C (від 21.5 до 25.5 °C)
+    currentTemp = 23.5f + 1.8f * sinf(simStep) + ((random(-15, 16)) / 100.0f);
+    
+    // Відносна вологість: коливається біля ~54 % (від 45% до 63%)
+    currentHumidity = 54.0f + 8.5f * cosf(simStep) + ((random(-20, 21)) / 100.0f);
+
+    // Атмосферний тиск: плавно змінюється біля 752 мм рт. ст. (1002.5 гПа)
+    currentPressureMmHg = 752.0f + 3.0f * sinf(simStep * 0.7f) + ((random(-10, 11)) / 100.0f);
+    currentPressureHPa = currentPressureMmHg / 0.750062f;
+
+    sensorReadSuccess = true;
+    detectedSensor = SENSOR_BME280;
+#else
     if (detectedSensor == SENSOR_BME280) {
         currentTemp = bme.readTemperature();
         currentHumidity = bme.readHumidity();
@@ -124,13 +169,14 @@ void updateSensorData() {
         sensorReadSuccess = !isnan(currentTemp) && !isnan(currentHumidity);
     } else if (detectedSensor == SENSOR_BMP280) {
         currentTemp = bmp.readTemperature();
-        currentHumidity = 0.0; // BMP280 не має гігрометра
+        currentHumidity = 0.0;
         currentPressureHPa = bmp.readPressure() / 100.0F;
         currentPressureMmHg = currentPressureHPa * 0.750062F;
         sensorReadSuccess = !isnan(currentTemp);
     } else {
         sensorReadSuccess = false;
     }
+#endif
 }
 
 // ==========================================
@@ -161,16 +207,21 @@ void updateOLED() {
         return;
     }
 
-    // Середній рядок: Температура великим помітним шрифтом
-    // Використовуємо _tf, оскільки він містить знак градуса \xb0
+    // Середній рядок: Температура великим шрифтом
     u8g2.setFont(u8g2_font_logisoso16_tf);
     char tempBuf[12];
     snprintf(tempBuf, sizeof(tempBuf), "%.1f\xb0", currentTemp);
     u8g2.drawStr(2, 27, tempBuf);
 
+#if DEMO_SIMULATION_MODE
+    // Маленька позначка "SIM" праворуч від температури, щоб видно було режим
+    u8g2.setFont(u8g2_font_4x6_tr);
+    u8g2.drawStr(56, 18, "SIM");
+#endif
+
     // Нижній рядок: Вологість або Тиск (чергуються кожні 2 секунди)
     u8g2.setFont(u8g2_font_5x8_tr);
-    char extraBuf[16];
+    char extraBuf[18];
     if (detectedSensor == SENSOR_BME280) {
         if (!oledPage) {
             snprintf(extraBuf, sizeof(extraBuf), "H: %.0f%%", currentHumidity);
@@ -194,12 +245,15 @@ void pushDataToWorldClock() {
     }
 
     HTTPClient http;
-    http.setTimeout(2000); // 2 сек тайм-аут, щоб уникнути підвисань веб-сервера та OLED
+    http.setTimeout(2000);
     http.begin(worldClockURL);
     http.addHeader("Content-Type", "application/json");
 
     JsonDocument doc;
     doc["sensor"] = (detectedSensor == SENSOR_BME280) ? "BME280" : "BMP280";
+#if DEMO_SIMULATION_MODE
+    doc["simulated"] = true;
+#endif
     doc["temperature"] = round(currentTemp * 10.0) / 10.0;
     if (detectedSensor == SENSOR_BME280) {
         doc["humidity"] = round(currentHumidity * 10.0) / 10.0;
@@ -265,9 +319,10 @@ void handleRoot() {
             display: inline-block;
             background: #238636;
             font-size: 0.75rem;
-            padding: 3px 8px;
+            padding: 4px 10px;
             border-radius: 12px;
             margin-top: 6px;
+            font-weight: 600;
         }
         .card {
             background: var(--card);
@@ -284,19 +339,30 @@ void handleRoot() {
         }
         .val-box {
             text-align: center;
-            padding: 12px;
+            padding: 14px;
             background: #161b26;
             border-radius: 8px;
+            border: 1px solid #232a3b;
         }
         .val-num {
-            font-size: 1.8rem;
+            font-size: 1.9rem;
             font-weight: bold;
-            color: #fff;
+            color: #38bdf8;
         }
         .val-label {
             font-size: 0.8rem;
             color: #8b949e;
             margin-top: 4px;
+        }
+        .notice {
+            background: rgba(217, 119, 6, 0.15);
+            border: 1px solid #d97706;
+            color: #fbbf24;
+            padding: 10px;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            margin-bottom: 14px;
+            text-align: center;
         }
         label {
             display: block;
@@ -313,6 +379,7 @@ void handleRoot() {
             border: 1px solid var(--border);
             color: #fff;
             box-sizing: border-box;
+            font-size: 0.95rem;
         }
         button {
             margin-top: 16px;
@@ -325,6 +392,7 @@ void handleRoot() {
             font-weight: bold;
             font-size: 1rem;
             cursor: pointer;
+            transition: background 0.2s;
         }
         button:hover { background: #0369a1; }
         .footer {
@@ -339,8 +407,10 @@ void handleRoot() {
 <div class="container">
     <div class="header">
         <h1>Зовнішній Термометр</h1>
-        <span class="badge" id="sensorBadge">Визначення...</span>
+        <span class="badge" id="sensorBadge">Ініціалізація...</span>
     </div>
+
+    {{SIMULATION_NOTICE}}
 
     <div class="card">
         <div class="grid">
@@ -350,7 +420,7 @@ void handleRoot() {
             </div>
             <div class="val-box" id="humBox">
                 <div class="val-num" id="hum">-- %</div>
-                <div class="val-label">Вологість</div>
+                <div class="val-label">Відносна вологість</div>
             </div>
             <div class="val-box" id="pressBox">
                 <div class="val-num" id="press">-- мм</div>
@@ -363,10 +433,10 @@ void handleRoot() {
         <h3 style="margin-top:0;">Налаштування Wi-Fi та зв'язку</h3>
         <form action="/save" method="POST">
             <label>Назва Wi-Fi мережі (SSID):</label>
-            <input type="text" name="ssid" value="{{SSID}}" required placeholder="Введіть назву вашої мережі">
+            <input type="text" name="ssid" value="{{SSID}}" required placeholder="Наприклад: MyHomeWiFi">
 
             <label>Пароль Wi-Fi:</label>
-            <input type="password" name="pass" value="{{PASS}}" placeholder="Пароль мережі">
+            <input type="password" name="pass" value="{{PASS}}" placeholder="Введіть пароль від вашого Wi-Fi">
 
             <label>URL Світового годинника (Push-режим):</label>
             <input type="text" name="clock_url" value="{{CLOCK_URL}}" placeholder="http://192.168.1.150/api/weather">
@@ -388,8 +458,17 @@ void handleRoot() {
         try {
             const res = await fetch('/api/data');
             const data = await res.json();
+            
             document.getElementById('temp').innerText = (data.temperature !== null ? data.temperature.toFixed(1) : '--') + ' °C';
-            document.getElementById('sensorBadge').innerText = data.sensor;
+            
+            const badge = document.getElementById('sensorBadge');
+            if (data.simulated) {
+                badge.innerText = 'BME280 (Симуляція / Тест)';
+                badge.style.background = '#d97706';
+            } else {
+                badge.innerText = data.sensor;
+                badge.style.background = '#238636';
+            }
             
             if (data.sensor === 'BME280') {
                 document.getElementById('humBox').style.display = 'block';
@@ -400,19 +479,26 @@ void handleRoot() {
                 document.getElementById('pressBox').style.gridColumn = 'span 2';
             }
             document.getElementById('press').innerText = (data.pressure_mmhg !== null ? data.pressure_mmhg.toFixed(0) : '--') + ' мм';
+            
             const rssiEl = document.getElementById('wifiRssi');
             if (rssiEl && data.rssi !== undefined) {
                 rssiEl.innerText = data.rssi + ' dBm';
             }
         } catch (e) {
-            console.error(e);
+            console.error('Помилка оновлення даних:', e);
         }
     }
-    setInterval(refreshData, 3000);
+    setInterval(refreshData, 2000);
     refreshData();
 </script>
 </body>
 </html>)rawliteral";
+
+#if DEMO_SIMULATION_MODE
+    html.replace("{{SIMULATION_NOTICE}}", "<div class=\"notice\"><strong>Тестовий режим:</strong> дані генеруються автоматично для тестування мережі та веб-панелі (BME280 не потрібен).</div>");
+#else
+    html.replace("{{SIMULATION_NOTICE}}", "");
+#endif
 
     html.replace("{{SSID}}", htmlEscape(wifiSSID));
     html.replace("{{PASS}}", htmlEscape(wifiPassword));
@@ -422,18 +508,20 @@ void handleRoot() {
     server.send(200, "text/html", html);
 }
 
-// REST API для "Світового годинника" (Pull-режим)
+// REST API для зовнішніх систем / "Світового годинника" (Pull-режим)
 void handleApiData() {
     JsonDocument doc;
+#if DEMO_SIMULATION_MODE
+    doc["sensor"] = "BME280";
+    doc["simulated"] = true;
+#else
     doc["sensor"] = (detectedSensor == SENSOR_BME280) ? "BME280" : (detectedSensor == SENSOR_BMP280 ? "BMP280" : "NONE");
+    doc["simulated"] = false;
+#endif
     
     if (sensorReadSuccess) {
         doc["temperature"] = round(currentTemp * 10.0) / 10.0;
-        if (detectedSensor == SENSOR_BME280) {
-            doc["humidity"] = round(currentHumidity * 10.0) / 10.0;
-        } else {
-            doc["humidity"] = nullptr;
-        }
+        doc["humidity"] = round(currentHumidity * 10.0) / 10.0;
         doc["pressure_hpa"] = round(currentPressureHPa * 10.0) / 10.0;
         doc["pressure_mmhg"] = round(currentPressureMmHg * 10.0) / 10.0;
     } else {
@@ -448,6 +536,7 @@ void handleApiData() {
 
     String jsonResponse;
     serializeJson(doc, jsonResponse);
+
     server.sendHeader("Access-Control-Allow-Origin", "*");
     server.send(200, "application/json", jsonResponse);
 }
@@ -475,7 +564,7 @@ void handleSave() {
 
     String response = "<html><head><meta charset='UTF-8'><meta http-equiv='refresh' content='5;url=/'></head>"
                       "<body style='background:#12161f;color:#fff;text-align:center;padding-top:50px;font-family:sans-serif;'>"
-                      "<h2>Налаштування збережено!</h2><p>ESP32 перезавантажується для підключення до Wi-Fi...</p>"
+                      "<h2>Налаштування збережено!</h2><p>ESP32 перезавантажується для застосування змін...</p>"
                       "</body></html>";
     server.send(200, "text/html", response);
     delay(1000);
@@ -501,7 +590,7 @@ void setupWiFi() {
         WiFi.mode(WIFI_STA);
         WiFi.begin(wifiSSID.c_str(), wifiPassword.c_str());
 
-        // Чекаємо підключення до 15 секунд
+        // Очікуємо підключення до 15 секунд (30 * 500мс)
         int attempts = 0;
         while (WiFi.status() != WL_CONNECTED && attempts < 30) {
             delay(500);
@@ -513,20 +602,20 @@ void setupWiFi() {
 
     if (WiFi.status() == WL_CONNECTED) {
         isAPMode = false;
-        Serial.print("Wi-Fi підключено! IP: ");
+        Serial.print("Wi-Fi підключено успішно! Локальний IP: ");
         Serial.println(WiFi.localIP());
 
         // Запуск mDNS: http://esp-thermometer.local
         if (MDNS.begin("esp-thermometer")) {
-            Serial.println("mDNS responder запущено: http://esp-thermometer.local");
+            Serial.println("mDNS працює: доступ за адресою http://esp-thermometer.local");
         }
     } else {
-        // Якщо підключитися не вдалося або налаштування порожні — запускаємо Точку Доступу
+        // Якщо не вдалося підключитися або налаштування порожні — запускаємо точку доступу
         isAPMode = true;
-        Serial.println("Запуск режиму Точки Доступу (AP)...");
+        Serial.println("УВАГА: Запуск режиму Точки Доступу (AP)...");
         WiFi.mode(WIFI_AP);
         WiFi.softAP("ESP32-Thermometer-AP", "12345678");
-        Serial.print("IP точки доступу: ");
+        Serial.print("Точка доступу створена. Підключіться до Wi-Fi 'ESP32-Thermometer-AP' (пароль 12345678) та відкрийте: http://");
         Serial.println(WiFi.softAPIP());
     }
 }
@@ -537,21 +626,29 @@ void setupWiFi() {
 void setup() {
     Serial.begin(115200);
     delay(500);
-    Serial.println("\n--- Старт ESP32-C3 Зовнішній Термометр ---");
+    Serial.println("\n--- Запуск ESP32-C3 Зовнішній Термометр ---");
 
-    // Ініціалізація I2C
+    // Ініціалізація I2C з таймаутом, щоб не блокуватись у разі відсутності фізичних пристроїв
     Wire.begin(I2C_SDA, I2C_SCL);
+    Wire.setTimeOut(20);
 
     // Ініціалізація OLED 0.42"
     u8g2.begin();
     u8g2.clearBuffer();
     u8g2.setFont(u8g2_font_5x8_tr);
     u8g2.drawStr(2, 16, "Thermometer");
+#if DEMO_SIMULATION_MODE
+    u8g2.drawStr(2, 30, "TEST / DEMO");
+#else
     u8g2.drawStr(2, 30, "Booting...");
+#endif
     u8g2.sendBuffer();
 
-    // Автовизначення сенсора
+    // Автовизначення сенсора або активація тестового генератора
     detectAndInitSensor();
+
+    // Первинна генерація / зчитування даних
+    updateSensorData();
 
     // Підключення до Wi-Fi
     setupWiFi();
@@ -563,8 +660,6 @@ void setup() {
     server.begin();
     Serial.println("HTTP WebServer запущено.");
 
-    // Перше зчитування даних
-    updateSensorData();
     updateOLED();
 }
 
@@ -573,7 +668,13 @@ void loop() {
 
     unsigned long currentMillis = millis();
 
-    // 1. Оновлення даних сенсора щосекунди (або повторна спроба знайти сенсор кожні 5 сек, якщо не знайдено)
+    // 1. Оновлення даних (щосекунди)
+#if DEMO_SIMULATION_MODE
+    if (currentMillis - lastSensorReadTime >= 1000) {
+        lastSensorReadTime = currentMillis;
+        updateSensorData();
+    }
+#else
     if (detectedSensor == SENSOR_NONE) {
         if (currentMillis - lastSensorReadTime >= 5000) {
             lastSensorReadTime = currentMillis;
@@ -587,11 +688,20 @@ void loop() {
         lastSensorReadTime = currentMillis;
         updateSensorData();
     }
+#endif
 
-    // 2. Оновлення дисплея 0.42" OLED
+    // Періодичний вивід у Serial Monitor (кожні 3 секунди) для зручного контролю через кабель
+    if (currentMillis - lastSerialLogTime >= 3000) {
+        lastSerialLogTime = currentMillis;
+        Serial.printf("[ТЕСТ ДАНІ] T: %.1f °C | H: %.1f %% | P: %.1f mmHg (%.1f hPa) | WiFi: %s\n",
+                      currentTemp, currentHumidity, currentPressureMmHg, currentPressureHPa,
+                      isAPMode ? "AP (192.168.4.1)" : (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "Disconnect"));
+    }
+
+    // 2. Оновлення дисплея 0.42" OLED (чергування H/P кожні 2 секунди)
     if (currentMillis - oledFlipTime >= 2000) {
         oledFlipTime = currentMillis;
-        oledPage = !oledPage; // перемикання між вологістю та тиском
+        oledPage = !oledPage;
         updateOLED();
     }
 
