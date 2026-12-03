@@ -1,0 +1,12 @@
+{
+    "C_Cpp.default.compilerPath": "C:/Users/Evgeniy/.platformio/packages/toolchain-riscv32-esp/bin/riscv32-esp-elf-g++.exe",
+    "C_Cpp.default.intelliSenseMode": "gcc-riscv",
+    "C_Cpp.default.includePath": [
+        "${workspaceFolder}/**",
+        "C:/Users/Evgeniy/.platformio/packages/toolchain-riscv32-esp/riscv32-esp-elf/include",
+        "C:/Users/Evgeniy/.platformio/packages/toolchain-riscv32-esp/riscv32-esp-elf/include/c++/14.2.0",
+        "C:/Users/Evgeniy/.platformio/packages/toolchain-riscv32-esp/riscv32-esp-elf/include/c++/14.2.0/riscv32-esp-elf",
+        "C:/Users/Evgeniy/.platformio/packages/toolchain-riscv32-esp/lib/gcc/riscv32-esp-elf/14.2.0/include",
+        "C:/Users/Evgeniy/.platformio/packages/toolchain-riscv32-esp/lib/gcc/riscv32-esp-elf/14.2.0/include-fixed"
+    ]
+}

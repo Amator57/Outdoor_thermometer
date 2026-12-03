@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <stdio.h>
 #include <Wire.h>
 #include <WiFi.h>
 #include <WebServer.h>
@@ -60,6 +61,11 @@ float currentHumidity = 0.0;
 float currentPressureHPa = 0.0;
 float currentPressureMmHg = 0.0;
 bool sensorReadSuccess = false;
+
+// Калібрувальні поправки (зберігаються у Preferences)
+float temperatureCorrection = 0.0f; // °C
+float humidityCorrection = 0.0f;    // %
+float pressureCorrection = 0.0f;    // hPa
 
 // ==========================================
 // НАЛАШТУВАННЯ МЕРЕЖІ ТА ВЕБ-СЕРВЕРА
@@ -177,6 +183,17 @@ void updateSensorData() {
         sensorReadSuccess = false;
     }
 #endif
+
+    // Поправки застосовуються до кожного нового вимірювання.
+    // current* перед цим щоразу заповнюються сирими даними датчика.
+    if (sensorReadSuccess) {
+        currentTemp += temperatureCorrection;
+        if (detectedSensor == SENSOR_BME280) {
+            currentHumidity = constrain(currentHumidity + humidityCorrection, 0.0f, 100.0f);
+        }
+        currentPressureHPa += pressureCorrection;
+        currentPressureMmHg = currentPressureHPa * 0.750062f;
+    }
 }
 
 // ==========================================
@@ -444,7 +461,18 @@ void handleRoot() {
             <label>Період оновлення (секунди):</label>
             <input type="number" name="interval" value="{{INTERVAL}}" min="5" max="3600">
 
-            <button type="submit">Зберегти та перезавантажити</button>
+            <h3 style="margin:22px 0 6px;">Корекція показників датчика</h3>
+            <p style="font-size:0.8rem;color:#8b949e;margin-top:0;">
+                Введіть поправку, яка додається до виміряного значення. Для зменшення показника використовуйте від'ємне число.
+            </p>
+            <label>Температура (°C):</label>
+            <input type="number" name="temp_corr" value="{{TEMP_CORR}}" step="0.1" min="-50" max="50">
+            <label>Вологість (%):</label>
+            <input type="number" name="hum_corr" value="{{HUM_CORR}}" step="0.1" min="-100" max="100">
+            <label>Тиск (гПа):</label>
+            <input type="number" name="press_corr" value="{{PRESS_CORR}}" step="0.1" min="-200" max="200">
+
+            <button type="submit">Зберегти налаштування</button>
         </form>
     </div>
 
@@ -504,6 +532,9 @@ void handleRoot() {
     html.replace("{{PASS}}", htmlEscape(wifiPassword));
     html.replace("{{CLOCK_URL}}", htmlEscape(worldClockURL));
     html.replace("{{INTERVAL}}", String(pushIntervalSec));
+    html.replace("{{TEMP_CORR}}", String(temperatureCorrection, 1));
+    html.replace("{{HUM_CORR}}", String(humidityCorrection, 1));
+    html.replace("{{PRESS_CORR}}", String(pressureCorrection, 1));
 
     server.send(200, "text/html", html);
 }
@@ -560,6 +591,21 @@ void handleSave() {
         if (pushIntervalSec < 5) pushIntervalSec = 5;
         prefs.putInt("interval", pushIntervalSec);
     }
+    if (server.hasArg("temp_corr")) {
+        temperatureCorrection = server.arg("temp_corr").toFloat();
+        temperatureCorrection = constrain(temperatureCorrection, -50.0f, 50.0f);
+        prefs.putFloat("temp_corr", temperatureCorrection);
+    }
+    if (server.hasArg("hum_corr")) {
+        humidityCorrection = server.arg("hum_corr").toFloat();
+        humidityCorrection = constrain(humidityCorrection, -100.0f, 100.0f);
+        prefs.putFloat("hum_corr", humidityCorrection);
+    }
+    if (server.hasArg("press_corr")) {
+        pressureCorrection = server.arg("press_corr").toFloat();
+        pressureCorrection = constrain(pressureCorrection, -200.0f, 200.0f);
+        prefs.putFloat("press_corr", pressureCorrection);
+    }
     prefs.end();
 
     String response = "<html><head><meta charset='UTF-8'><meta http-equiv='refresh' content='5;url=/'></head>"
@@ -580,6 +626,9 @@ void setupWiFi() {
     wifiPassword = prefs.getString("pass", "");
     worldClockURL = prefs.getString("clock_url", "");
     pushIntervalSec = prefs.getInt("interval", 30);
+    temperatureCorrection = prefs.getFloat("temp_corr", 0.0f);
+    humidityCorrection = prefs.getFloat("hum_corr", 0.0f);
+    pressureCorrection = prefs.getFloat("press_corr", 0.0f);
     prefs.end();
 
     WiFi.setAutoReconnect(true);
